@@ -133,3 +133,15 @@ svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .d8 svg.i{width:14px;height:14px;stroke-width:3}
 .d8 .dt{font-size:9.5px;color:var(--muted);line-height:1.1;text-align:center}
 @media(prefers-reduced-motion:no-preference){.screen{animation:in .18s ease-out}@keyframes in{from{opacity:.4;transform:translateY(6px)}to{opacity:1;transform:none}}}
+
+/* ---- Tanda 1: secciones plegables, asistencia, botones de ayuda ---- */
+.foldw{margin-top:12px}
+.foldh{display:flex;align-items:center;gap:10px;width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:16px;background:var(--card);text-align:left;font:inherit;color:var(--ink);cursor:pointer}
+.foldh b{display:block;font-family:var(--font-display);font-weight:600;font-size:15px;color:var(--navy)}
+.foldh .chev{flex:none;width:22px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}
+.foldb .card{margin-top:8px}
+.lnk{background:none;border:0;color:var(--blue);font:inherit;font-size:12px;font-weight:500;padding:6px 0 0;text-decoration:underline;cursor:pointer}
+.p-ok{color:#2F6F57}.p-warn{color:#8A5A0B}.p-bad{color:var(--bad)}
+.tl b.p-ok,.tl b.p-warn,.tl b.p-bad{font-size:13px}
+.btn.dim{opacity:.6}
+textarea.input{resize:vertical;font-family:inherit}

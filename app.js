@@ -43,7 +43,8 @@ var S = {
   people:[], asist:{}, apoyos:{}, eventos:{}, urls:{},
   tab:'hoy', sel:null, filter:'todos', q:'', stage:1, domIdx:0,
   sheet:null, toast:null, toastT:null, busy:false, pin:'', pinFase:'a', pinA:'', pinErr:'',
-  rit:null, resumen:null, tmpFoto:null, loginBarrio:'habich', err:'', lastLoad:0, rk:'', undo:null
+  rit:null, resumen:null, tmpFoto:null, loginBarrio:'habich', err:'', lastLoad:0, rk:'', undo:null,
+  nombre:'', cargo:'', metaDef:true, anioMeta:null, lider:null, liderOk:false, tmpTrato:null, open:{}, av:null, cfg:null, ajAnio:null
 };
 
 function $(id){ return document.getElementById(id); }
@@ -131,7 +132,10 @@ async function paginar(mk){
 async function cargarBarrio(){
   var b = await sb.from('barrios').select('*').eq('id', S.barrio).single();
   if (b.error) throw b.error;
-  S.barrioNombre = 'Barrio ' + b.data.nombre; S.meta = b.data.meta_anual;
+  S.barrioNombre = 'Barrio ' + b.data.nombre; S.meta = b.data.meta_anual; S.metaDef = true; S.anioMeta = hoyD().getFullYear();
+  try { var m = await sb.rpc('mi_meta'); if (!m.error && m.data) { S.meta = m.data.meta; S.metaDef = m.data.definida !== false; S.anioMeta = m.data.anio; } } catch(e){}
+  S.lider = null; S.liderOk = false;
+  try { var l = await sb.rpc('mi_lider'); if (!l.error) { S.lider = l.data || {}; S.liderOk = true; } } catch(e){}
   await recargar();
 }
 async function recargar(){
@@ -221,9 +225,10 @@ async function cargarResumen(){
 async function entrar(){
   S.screen = 'cargando'; render();
   try {
-    var p = await sb.from('perfiles').select('rol,barrio_id').maybeSingle();
+    var p = await sb.from('perfiles').select('rol,barrio_id,nombre,cargo').maybeSingle();
+    if (p.error) p = await sb.from('perfiles').select('rol,barrio_id').maybeSingle();   // por si aún no se corrió el archivo 5
     if (p.error || !p.data) throw new Error('Sin perfil');
-    S.role = p.data.rol; S.barrio = p.data.barrio_id;
+    S.role = p.data.rol; S.barrio = p.data.barrio_id; S.nombre = p.data.nombre || ''; S.cargo = p.data.cargo || '';
     if (S.role === 'estaca') { await cargarResumen(); S.screen = 'estaca'; }
     else { await cargarBarrio(); S.screen = 'hoy'; S.tab = 'hoy'; }
     tocarActividad();
@@ -236,6 +241,7 @@ async function salir(){
   if (uid) LS.del('om-pin-' + uid);
   LS.del('om-last');
   S.uid = null; S.role = null; S.people = []; S.asist = {}; S.apoyos = {}; S.eventos = {}; S.resumen = null; S.urls = {};
+  S.nombre = ''; S.cargo = ''; S.lider = null; S.liderOk = false; S.cfg = null; S.av = null;
   S.pin = ''; S.err = ''; S.sheet = null; S.screen = 'login'; render();
 }
 /* =====================  PANTALLAS  ===================== */
@@ -271,7 +277,8 @@ function render(){
     else if (S.screen === 'amigos') { t = 'Amigos'; s = 'Personas que están aprendiendo'; body = amigosHtml(); }
     else if (S.screen === 'asistencia') { t = 'Asistencia'; s = 'Conversos · domingo'; body = asistHtml(); }
     else if (S.screen === 'estaca') { t = 'Estaca Palao'; s = 'Resumen de los 5 barrios'; body = estacaHtml(); }
-    top = '<div class="topbar"><h1>' + esc(t) + '<small>' + esc(s) + '</small></h1><button class="avatar-btn" data-a="menu" aria-label="Cuenta">' + (S.role === 'estaca' ? 'PE' : 'OM') + '</button></div>';
+    else if (S.screen === 'ajustes') { t = 'Metas y líderes'; s = 'Presidencia de Estaca'; body = ajustesHtml(); }
+    top = '<div class="topbar"><h1>' + esc(t) + '<small>' + esc(s) + '</small></h1><button class="avatar-btn" data-a="menu" aria-label="Cuenta">' + (S.role === 'estaca' ? (S.nombre ? ini(S.nombre) : 'PE') : 'OM') + '</button></div>';
   }
   if (S.role !== 'estaca') nav = navHtml();
   ROOT.innerHTML = top + (S.screen === 'ficha' ? body : '<div class="screen" id="scr">' + body + '</div>') + nav;
@@ -335,7 +342,12 @@ function hoyHtml(){
   var reg = Cv.filter(function(p){ return getAs(p.id, ult); }), si = reg.filter(function(p){ return getAs(p.id, ult) === 'si'; }).length;
   var h = '';
   h += '<div class="card row"><div class="ring"><svg viewBox="0 0 92 92"><circle cx="46" cy="46" r="38" fill="none" stroke="#E9EEF4" stroke-width="9"/><circle cx="46" cy="46" r="38" fill="none" stroke="#D9972B" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + (238.8 * pct).toFixed(1) + ' 238.8"/></svg><div class="n">' + bautAnio.length + '<small>de ' + S.meta + '</small></div></div>' +
-    '<div class="grow"><div class="h2" style="margin:0">Meta de bautismos</div><div class="sub">Este mes: ' + bautMes + ' · Faltan ' + Math.max(0, S.meta - bautAnio.length) + ' en el año</div></div></div>';
+    '<div class="grow"><div class="h2" style="margin:0">Meta de bautismos ' + anio + '</div><div class="sub">Bautizados en ' + anio + ' · Este mes: ' + bautMes + ' · Faltan ' + Math.max(0, S.meta - bautAnio.length) + ' en el año' + (S.metaDef ? '' : '<br><span style="color:#8A5A0B">Meta provisional: la estaca aún no define la de ' + anio + '.</span>') + '</div></div></div>';
+  var porAn = {}; Cv.forEach(function(p){ var y = p.fecha_bautismo ? pd(p.fecha_bautismo).getFullYear() : 0; porAn[y] = (porAn[y] || 0) + 1; });
+  var ysA = Object.keys(porAn).map(Number).sort(function(a, b){ return b - a; });
+  var desgA = ysA.length > 1 ? 'Por año de bautismo: ' + ysA.map(function(y){ return (y || 'sin fecha') + ' → ' + porAn[y]; }).join(' · ') + '. ' : '';
+  h += '<div class="card row"><div class="grow"><div class="h2" style="margin:0">Conversos en su primer año</div><div class="sub">' + desgA + 'Cuentan para la asistencia y el seguimiento durante 12 meses desde su bautismo. La meta de ' + anio + ' cuenta solo a quienes se bautizan en ' + anio + '.</div></div><div style="font-family:var(--font-display);font-size:30px;font-weight:600;color:var(--navy)">' + Cv.length + '</div></div>';
+  if (S.liderOk && (!S.lider || !S.lider.confirmado_en)) h += '<div class="card todo"><div class="ic" style="background:var(--blue)">' + ic('chat') + '</div><div class="grow"><b>Confirma tus datos</b><span class="sub">Para que la Presidencia de Estaca pueda escribirte por WhatsApp. Solo ellos ven tu nombre y número.</span><div style="margin-top:10px"><button class="btn gold sm" data-a="lider">Confirmar mis datos</button></div></div></div>';
   h += '<div class="h2">Para hoy</div>';
   var any = false;
   if (falt.length) { any = true;
@@ -363,14 +375,15 @@ function personaFila(p){
   else if (p.tipo === 'amigo') st = p.estado === 'dejo_de_ensenar' ? '<span class="chip warn">Se dejó de enseñar · ' + esc(p.motivo_baja || '') + '</span>' : '<span class="chip blue">' + STAGES[p.etapa || 1] + (p.etapa === 2 && p.fecha_bautismal ? ' · ' + fmtF(p.fecha_bautismal) : '') + '</span>';
   else if (p.tipo === 'referencia') { var urg = !p.contactado_en && (Date.now() - new Date(p.creado_en)) > 864e5; st = p.contactado_en ? '<span class="chip ok">Contactada</span>' : '<span class="chip ' + (urg ? 'warn' : '') + '">' + (urg ? 'Sin contactar +24 h' : 'Nueva') + '</span>'; }
   else st = '<span class="chip ok">Regresando</span>';
-  return '<button class="item" data-a="open" data-id="' + p.id + '">' + avP(p) + '<span class="grow"><span class="t">' + esc(p.nombre) + '</span><br><span class="sub">' + KIND[p.tipo] + '</span> ' + st + '</span><span class="mini" data-a="wa" data-id="' + p.id + '" role="button" aria-label="WhatsApp">' + ic('chat') + '</span></button>';
+  return '<button class="item" data-a="open" data-id="' + p.id + '">' + avP(p) + '<span class="grow"><span class="t">' + esc(p.nombre) + '</span><br><span class="sub">' + KIND[p.tipo] + (p.tipo === 'converso' && p.fecha_bautismo ? ' · bautizado ' + pd(p.fecha_bautismo).getFullYear() : '') + '</span> ' + st + '</span><span class="mini" data-a="wa" data-id="' + p.id + '" role="button" aria-label="WhatsApp">' + ic('chat') + '</span></button>';
 }
 function personasListHtml(){
   var f = S.filter, q = S.q.toLowerCase();
   var list = S.people.filter(function(p){
     if (q && p.nombre.toLowerCase().indexOf(q) < 0) return false;
     if (f === 'graduado') return esGraduado(p);
-    if (esGraduado(p)) return !!q && f === 'todos';      // solo aparecen en "Todos" si los buscas por nombre
+    if (esGraduado(p)) return !!q && f === 'todos';
+    if (f.indexOf('by') === 0) return p.tipo === 'converso' && !!p.fecha_bautismo && String(pd(p.fecha_bautismo).getFullYear()) === f.slice(2);      // solo aparecen en "Todos" si los buscas por nombre
     return f === 'todos' || p.tipo === f;
   });
   var vacio = f === 'graduado' ? 'Todavía nadie ha cumplido su año.' : (S.people.length ? 'Nadie coincide con esa búsqueda.' : 'Todavía no hay personas. Toca el botón + para agregar la primera.');
@@ -379,7 +392,10 @@ function personasListHtml(){
 function personasHtml(){
   var f = S.filter;
   var nGrad = S.people.filter(esGraduado).length;
-  var seg = [['todos','Todos'],['converso','Conversos'],['amigo','Amigos'],['referencia','Referencias'],['regresando','Regresando']].concat(nGrad ? [['graduado','Cumplieron su año (' + nGrad + ')']] : []).map(function(s){ return '<button data-a="filtro" data-v="' + s[0] + '" class="' + (f === s[0] ? 'on' : '') + '">' + s[1] + '</button>'; }).join('');
+  var anios = {}; S.people.forEach(function(p){ if (p.tipo === 'converso' && p.fecha_bautismo && !esGraduado(p)) { var y = pd(p.fecha_bautismo).getFullYear(); anios[y] = (anios[y] || 0) + 1; } });
+  var chipsY = Object.keys(anios).length > 1 ? Object.keys(anios).sort().reverse().map(function(y){ return ['by' + y, 'Bautizados ' + y + ' (' + anios[y] + ')']; }) : [];
+  if (f.indexOf('by') === 0 && !chipsY.some(function(c){ return c[0] === f; })) f = S.filter = 'todos';
+  var seg = [['todos','Todos'],['converso','Conversos'],['amigo','Amigos'],['referencia','Referencias'],['regresando','Regresando']].concat(chipsY).concat(nGrad ? [['graduado','Cumplieron su año (' + nGrad + ')']] : []).map(function(s){ return '<button data-a="filtro" data-v="' + s[0] + '" class="' + (f === s[0] ? 'on' : '') + '">' + s[1] + '</button>'; }).join('');
   return '<div class="search">' + ic('search') + '<input id="q" placeholder="Buscar por nombre" value="' + esc(S.q) + '" aria-label="Buscar"></div><div class="seg">' + seg + '</div><div class="list" id="plist" style="margin-top:6px">' + personasListHtml() + '</div>';
 }
 
@@ -397,6 +413,7 @@ function fichaHtml(){
     '<div style="font-family:var(--font-display);font-weight:600;font-size:21px;color:var(--navy);margin-top:8px">' + esc(p.nombre) + '</div><div style="margin-top:4px"><span class="chip blue">' + KIND[p.tipo] + '</span> ' + (p.tipo === 'converso' && p.organizacion ? '<span class="chip">' + esc(p.organizacion) + '</span>' : '') + (p.estado === 'mudado' ? ' <span class="chip">Mudado</span>' : '') + '</div></div>';
   if (p.tipo === 'converso' && p.fecha_bautismo) {
     var fa = finAnio(p), dr = Math.round((fa - hoyD()) / 864e5), fas = fmtC(fa) + ' ' + fa.getFullYear();
+    h += '<div class="sub" style="text-align:center;margin-top:6px">Bautizado en ' + pd(p.fecha_bautismo).getFullYear() + (dr > 0 ? ' · cumple su año el ' + fas : '') + '</div>';
     if (dr <= 0) h += '<div class="card" style="background:#EEF4FA;border-color:#CFDAE6"><div class="sub" style="color:var(--ink)"><b>Cumplió su año el ' + fas + '.</b> Ya no cuenta en los números de conversos de la estaca. Su ficha queda guardada.</div></div>';
     else if (dr <= 28) h += '<div class="card" style="background:#FFF8E5;border-color:#F2DDA6"><div class="sub" style="color:#6B4A0A"><b>Cumple su año el ' + fas + ' (' + (dr === 1 ? 'mañana' : 'en ' + dr + ' días') + ').</b> Es buen momento para el último seguimiento y para presentarlo a su organización.</div></div>';
   }
@@ -529,34 +546,203 @@ function rango(i){
   var a = addD(hoyD(), i * 7), b = addD(a, 6);
   return a.getMonth() === b.getMonth() ? a.getDate() + '–' + b.getDate() + ' ' + MES[b.getMonth()] : a.getDate() + ' ' + MES[a.getMonth()] + '–' + b.getDate() + ' ' + MES[b.getMonth()];
 }
-function estacaHtml(){
+/* ---------- Presidencia: ayudas, mensajes y pantallas nuevas ---------- */
+var UMB = { baja:15, muyBaja:40, sube:10, sinAct:7 };    // puntos que baja/sube la asistencia, % "muy baja", días sin actualizar
+var AV_TITULO = { baja:'Ofrecer ayuda', muy_baja:'Ofrecer ayuda', sin_actualizar:'Ofrecer ayuda', referencias:'Ofrecer ayuda', felicitar:'Felicitar', animo:'Mandar ánimo' };
+function estacaW(){
   var R = S.resumen || [];
-  var W = R.map(function(r){
-    return { n:r.barrio, meta:r.meta || 30, bap:r.bautizados_anio || 0, bz:r.bautizados_90d || 0, mes:r.bautizados_por_mes || [], ens:r.ensenandose || 0, fecha:r.con_fecha || 0, ref:r.referencias || 0,
-      wk:r.pronostico || [0,0,0,0], dej:r.dejaron_mes || 0, dej90:r.dejaron_90d || 0, dej6:r.dejaron_6m || [], ret:r.retomados_mes || 0, faltas:r.faltas_2_seguidas || 0, sinc:r.sin_contactar_24h || 0,
-      asist:r.asistencia_4s, a4:r.asistencia_serie || [], r6:r.activos_6m, cv:r.conversos_vigentes,
-      hace: r.ultima_actualizacion ? Math.max(0, Math.floor((Date.now() - new Date(r.ultima_actualizacion)) / 864e5)) : null };
+  return R.map(function(r){
+    return { id:r.barrio_id, n:r.barrio, meta:r.meta || 30, metaDef:r.meta_definida !== false, ld:{ n:r.lider_nombre, t:r.lider_trato, tel:r.lider_tel }, avisos:r.avisos || {}, pares:r.asistencia_pares || null, bap:r.bautizados_anio || 0, bz:r.bautizados_90d || 0, mes:r.bautizados_por_mes || [], ens:r.ensenandose || 0, fecha:r.con_fecha || 0, ref:r.referencias || 0,
+        wk:r.pronostico || [0,0,0,0], dej:r.dejaron_mes || 0, dej90:r.dejaron_90d || 0, dej6:r.dejaron_6m || [], ret:r.retomados_mes || 0, faltas:r.faltas_2_seguidas || 0, sinc:r.sin_contactar_24h || 0,
+        asist:r.asistencia_4s, a4:r.asistencia_serie || [], r6:r.activos_6m, cv:r.conversos_vigentes,
+        hace: r.ultima_actualizacion ? Math.max(0, Math.floor((Date.now() - new Date(r.ultima_actualizacion)) / 864e5)) : null };
   });
+}
+function tendencia(s){ var v = (s || []).filter(function(x){ return x != null; }); if (v.length < 2) return null; return { a:v[0], b:v[v.length - 1], d:v[v.length - 1] - v[0] }; }
+function diasQueQuedan(){ var h = hoyD(); return Math.round((new Date(h.getFullYear(), 11, 31) - h) / 864e5); }
+function faltaTxt(falt, dl){
+  if (falt <= 0) return '¡Meta cumplida! La estaca ya llegó a su meta de bautismos.';
+  if (dl <= 0) return 'Faltaron ' + falt + ' bautismos para la meta.';
+  var pm = falt / Math.max(dl / 30.44, 1);
+  return 'Faltan ' + falt + ' para llegar a la meta. Quedan ' + dl + ' días' + (dl > 31 ? ', unos ' + String(Math.round(pm * 10) / 10).replace('.', ',') + ' por mes' : '') + '.';
+}
+function haceTxt(d){ return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : 'hace ' + d + ' d'; }
+function haceAviso(w, tipos){
+  var best = null;
+  tipos.forEach(function(t){ var a = w.avisos && w.avisos[t]; if (a && (!best || new Date(a.cuando) > new Date(best.cuando))) best = a; });
+  return best ? { por:best.por || 'la Presidencia', d:Math.floor((Date.now() - new Date(best.cuando)) / 864e5) } : null;
+}
+function btnAnimo(w){
+  var ya = haceAviso(w, ['animo']);
+  return '<button class="lnk" data-a="aviso" data-id="' + w.id + '" data-v="animo">' + (ya && ya.d < 7 ? 'Ánimo: ' + esc(ya.por.split(' ')[0]) + ' ' + haceTxt(ya.d) : 'Mandar ánimo') + '</button>';
+}
+function fold(key, titulo, sub, cuerpo){
+  var o = !!S.open[key];
+  return '<div class="foldw"><button class="foldh" data-a="fold" data-v="' + key + '" aria-expanded="' + o + '"><span class="grow"><b>' + esc(titulo) + '</b><span class="sub">' + esc(sub) + '</span></span><span class="chev" aria-hidden="true">' + (o ? '−' : '+') + '</span></button>' + (o ? '<div class="foldb">' + cuerpo + '</div>' : '') + '</div>';
+}
+function pcls(v){ return v >= 80 ? 'p-ok' : v >= 72 ? 'p-warn' : 'p-bad'; }
+function pcel(v){ return v == null ? '<span class="sub">—</span>' : '<b class="' + pcls(v) + '">' + v + '%</b>'; }
+function asistenciaBloque(W){
+  var fechas = [3, 2, 1, 0].map(function(b){ return fmtC(pd(domingo(b))); });
+  var tt = [0, 1, 2, 3].map(function(i){ var s = 0, n = 0; W.forEach(function(w){ if (w.pares && w.pares[i]) { s += w.pares[i][0]; n += w.pares[i][1]; } }); return n ? Math.round(s / n * 100) : null; });
+  var S4 = 0, N4 = 0; W.forEach(function(w){ (w.pares || []).forEach(function(p){ S4 += p[0]; N4 += p[1]; }); });
+  var tp = N4 ? Math.round(S4 / N4 * 100) : null, tT = tendencia(tt);
+  function flecha(t){ return !t ? '' : t.d >= 5 ? ' <span class="p-ok">↑</span>' : t.d <= -5 ? ' <span class="p-bad">↓</span>' : ' <span class="sub">→</span>'; }
+  var filas = W.map(function(w){
+    var a4 = w.a4 || [], t = tendencia(a4);
+    return '<tr><td>' + esc(w.n) + '</td>' + [0, 1, 2, 3].map(function(i){ return '<td>' + pcel(a4[i] == null ? null : a4[i]) + '</td>'; }).join('') + '<td>' + pcel(w.asist) + flecha(t) + '</td></tr>';
+  }).join('');
+  return '<div class="h2">Asistencia de conversos</div><div class="card"><div class="sub">De los conversos en su primer año, cuántos asistieron cada domingo. La última columna es el promedio de los 4 domingos.</div>' +
+    '<table class="tl"><tr><th>Barrio</th>' + fechas.map(function(f){ return '<th>' + f + '</th>'; }).join('') + '<th>Prom.</th></tr>' + filas +
+    '<tr><td><b style="font-family:inherit;font-size:12px">Estaca</b></td>' + tt.map(function(v){ return '<td>' + pcel(v) + '</td>'; }).join('') + '<td>' + pcel(tp) + flecha(tT) + '</td></tr></table>' +
+    '<div class="sub" style="margin-top:8px">"—" significa sin registro ese domingo, o menos de 3 conversos en el barrio (por privacidad). El total de la estaca suma solo los barrios con datos.</div></div>';
+}
+
+/* Mensajes de WhatsApp (de la Presidencia hacia el líder del barrio) */
+function pnom(n){ return String(n || '').trim().split(/\s+/)[0]; }
+function saludoDe(w){ var l = w.ld || {}; return l.n ? ((l.t ? l.t + ' ' : '') + pnom(l.n)) : 'Hola'; }
+function firmaMia(){ return (S.nombre || 'La presidencia de estaca') + (S.cargo ? ' · ' + S.cargo : ''); }
+function hashStr(s){ var h = 0; s = String(s || ''); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 9973; return h; }
+function mensajeAviso(tipo, w, conEsc){
+  var s = saludoDe(w), f = firmaMia(), t = tendencia(w.a4), P = [];
+  function e(x){ return conEsc ? x : ''; }
+  if (tipo === 'baja') {
+    P = [s + ', ¡un abrazo grande! 🤗',
+      'Vimos que la asistencia de los conversos bajó (' + (t ? t.a + '% → ' + t.b : '—') + '%). Queremos caminar contigo, no mirar de lejos.',
+      e('Moroni 6:4 nos recuerda que a los nuevos miembros se les nutre entre muchos.'),
+      '¿Hablamos esta semana con calma? Cuentas con nosotros.', f];
+  } else if (tipo === 'muy_baja') {
+    P = [s + ', valoramos mucho lo que haces por el barrio y sabemos que cargas más de lo que se ve.',
+      'Este mes la asistencia de los conversos va en ' + (w.asist == null ? '—' : w.asist) + '%. No es culpa tuya: es una oportunidad para acompañarte.',
+      e('En Doctrina y Convenios 18:10 el Señor nos dice que el valor de cada alma es grande.'),
+      '¿Qué necesitas de nosotros? Podemos ayudar con ministrantes o visitar juntos.', f];
+  } else if (tipo === 'sin_actualizar') {
+    P = [s + ', ¿cómo estás? ¿Cómo va la familia?',
+      'Notamos que la app lleva ' + (w.hace == null ? 'varios' : w.hace) + ' días sin actualizarse y queremos asegurarnos de que no haya algún problema ni sea una carga más. Si te ayuda, la ponemos al día juntos.',
+      'Gracias por todo lo que haces, de verdad.', f];
+  } else if (tipo === 'referencias') {
+    var n = w.sinc, refs = n === -1 ? 'unas pocas referencias' : n === 1 ? '1 referencia' : n + ' referencias';
+    P = [s + ', hay ' + refs + ' del barrio esperando una llamada.',
+      e('Como en la parábola de la oveja perdida (Lucas 15), cada una es valiosa para el Señor y para nosotros.'),
+      '¿Te echamos una mano para llegar a ellas esta semana? Cuentas con nosotros.', f];
+  } else if (tipo === 'felicitar') {
+    P = [s + ', ¡qué alegría! 🙌',
+      'La asistencia de los conversos subió a ' + (t ? t.b : (w.asist == null ? '—' : w.asist)) + '% y sabemos que detrás hay oraciones, llamadas y visitas que nadie ve.',
+      e('Gálatas 6:9 nos anima a no cansarnos de hacer el bien; se nota que el Señor está obrando.'),
+      'Gracias de corazón. Un abrazo para ti y para todos en el barrio.', f];
+  } else {   // ánimo: rota entre 5 mensajes según la semana y el barrio
+    var v = (Math.floor(Date.now() / 6048e5) + hashStr(w.id)) % 5;
+    P = [
+      [s + ', solo quería decirte que pensamos en ti y en el barrio. 💛', 'Gracias por lo que haces. Un abrazo.', f],
+      [s + ', un saludo con cariño desde la presidencia de estaca.', 'Sabemos que ministrar toma tiempo y energía.', e('Doctrina y Convenios 81:5 habla de fortalecer a quienes lo necesitan, y tú lo haces cada semana.'), 'Gracias, y cuenta con nosotros para lo que necesites.', f],
+      [s + ', ¿cómo estás? Queríamos recordarte que lo que haces por los nuevos miembros y los amigos del barrio no pasa desapercibido.', e('En Juan 21:15-17 el Señor nos pide cuidar de sus ovejas, y tú lo estás haciendo.'), 'Un abrazo grande.', f],
+      [s + ', gracias por estar. Sabemos que a veces las cargas pesan.', e('Mosiah 18:8-9 nos recuerda que llevamos las cargas unos de otros, y la estaca quiere llevarlas contigo.'), 'Cuentas con nosotros.', f],
+      [s + ', ¡qué lindo el trabajo que se nota en el barrio! 🙌', 'Gracias por tu entrega. Que tengas una linda semana.', f]
+    ][v];
+  }
+  return P.filter(function(x){ return x; }).join('\n\n');
+}
+function tieneEsc(tipo, w){ return mensajeAviso(tipo, w, true) !== mensajeAviso(tipo, w, false); }
+function copiar(txt, ok){
+  function fb(){ var t = document.createElement('textarea'); t.value = txt; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); toast(ok || 'Copiado'); } catch(e){ toast('No se pudo copiar'); } t.remove(); }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(function(){ toast(ok || 'Copiado'); }, fb); else fb();
+}
+async function registrarAviso(w, tipo){
+  var r = (S.resumen || []).filter(function(x){ return x.barrio_id === w.id; })[0];
+  if (r) { r.avisos = r.avisos || {}; r.avisos[tipo] = { por:S.nombre || 'la Presidencia', cuando:new Date().toISOString() }; }
+  render();
+  try { var x = await sb.rpc('registrar_aviso', { p_barrio:w.id, p_tipo:tipo }); if (x.error) throw x.error; }
+  catch(e){ console.error(e); toast('El mensaje salió, pero no se pudo registrar que lo enviaste.'); }
+}
+function resumenTexto(){
+  var W = estacaW(), hoy = hoyD(), anio = hoy.getFullYear(), L = [];
+  var metaT = W.reduce(function(a, w){ return a + w.meta; }, 0), tot = W.reduce(function(a, w){ return a + w.bap; }, 0);
+  L.push('*Obra misional · Estaca Palao*', 'Semana al ' + fmtC(hoy) + ' de ' + anio, '');
+  L.push('*Bautizados en ' + anio + ':* ' + tot + ' de ' + metaT + ' · ' + faltaTxt(Math.max(0, metaT - tot), diasQueQuedan()));
+  L.push(W.map(function(w){ return w.n + ' ' + w.bap + '/' + w.meta; }).join(' · '), '');
+  var tt = [0, 1, 2, 3].map(function(i){ var s = 0, n = 0; W.forEach(function(w){ if (w.pares && w.pares[i]) { s += w.pares[i][0]; n += w.pares[i][1]; } }); return n ? Math.round(s / n * 100) : null; });
+  L.push('*Asistencia de conversos (últimos 4 domingos):* ' + tt.map(function(v){ return v == null ? '—' : v + '%'; }).join(' · '));
+  L.push(W.map(function(w){ var t = tendencia(w.a4); return w.n + ' ' + (w.asist == null ? '—' : w.asist + '%') + (t ? (t.d >= 5 ? ' ↑' : t.d <= -5 ? ' ↓' : ' →') : ''); }).join(' · '), '');
+  var wt = [0, 1, 2, 3].map(function(i){ return W.reduce(function(a, w){ return a + (w.wk[i] || 0); }, 0); });
+  L.push('*Bautismos con fecha, próximas 4 semanas:* ' + wt.join(' · ') + ' (total ' + wt.reduce(function(a, b){ return a + b; }, 0) + ')', '');
+  var at = [];
+  W.forEach(function(w){
+    var t = tendencia(w.a4);
+    if (w.asist != null && w.asist < UMB.muyBaja) at.push('Barrio ' + w.n + ': asistencia de conversos ' + w.asist + '%');
+    else if (t && t.d <= -UMB.baja) at.push('Barrio ' + w.n + ': la asistencia bajó de ' + t.a + '% a ' + t.b + '%');
+    if (w.hace != null && w.hace >= UMB.sinAct) at.push('Barrio ' + w.n + ': sin actualizar hace ' + w.hace + ' días');
+  });
+  L.push('*Dónde acompañar:* ' + (at.length ? '' : 'sin alertas esta semana'));
+  at.forEach(function(x){ L.push('• ' + x); });
+  return L.join('\n');
+}
+async function cargarCfg(){
+  try { var r = await sb.rpc('config_estaca', { p_anio:S.ajAnio }); if (r.error) throw r.error; S.cfg = r.data; }
+  catch(e){ console.error(e); S.cfg = []; toast('No se pudieron cargar las metas. ¿Ya corriste el archivo 5 en Supabase?'); }
+  if (S.screen === 'ajustes') render();
+}
+function ajustesHtml(){
+  var yr = hoyD().getFullYear(), A = S.ajAnio || yr;
+  var h = '<button class="btn ghost sm" data-a="tab" data-v="estaca">← Volver al resumen</button>';
+  h += '<div class="seg">' + [yr, yr + 1].map(function(y){ return '<button data-a="ajanio" data-v="' + y + '" class="' + (A === y ? 'on' : '') + '">Metas ' + y + '</button>'; }).join('') + '</div>';
+  if (!S.cfg) return h + '<p class="sub" style="text-align:center;margin-top:24px">Cargando…</p>';
+  if (!S.cfg.length) return h + '<p class="sub" style="text-align:center;margin-top:24px">No hay datos para mostrar.</p>';
+  h += S.cfg.map(function(c){
+    var id = c.barrio_id;
+    return '<div class="card"><b style="font-weight:600;color:var(--navy)">Barrio ' + esc(c.barrio) + '</b>' +
+      '<div class="sub" style="margin-top:2px">Meta de bautismos ' + A + ': ' + (c.definida ? 'definida' : 'sin definir (se usa la del año anterior hasta que la guardes)') + '</div>' +
+      '<div class="row" style="margin-top:6px;gap:8px"><input class="input" id="me_' + id + '" inputmode="numeric" value="' + esc(c.meta) + '" aria-label="Meta ' + esc(c.barrio) + '" style="margin-top:0;flex:1"><button class="btn gold sm" style="flex:none" data-a="savemeta" data-id="' + id + '">Guardar meta</button></div>' +
+      '<div class="sub" style="margin-top:14px">Líder misional · ' + (c.confirmado ? 'confirmó sus datos' : 'aún no confirma sus datos') + '</div>' +
+      '<select class="input" id="ct_' + id + '" style="appearance:auto" aria-label="Trato"><option value="">Trato</option><option' + (c.lider_trato === 'Hno.' ? ' selected' : '') + '>Hno.</option><option' + (c.lider_trato === 'Hna.' ? ' selected' : '') + '>Hna.</option></select>' +
+      '<input class="input" id="cn_' + id + '" placeholder="Nombre" value="' + esc(c.lider_nombre || '') + '" aria-label="Nombre del líder">' +
+      '<input class="input" id="cw_' + id + '" inputmode="tel" placeholder="WhatsApp (9 dígitos)" value="' + esc(c.lider_tel || '') + '" aria-label="WhatsApp del líder">' +
+      '<button class="btn ghost sm" style="margin-top:10px" data-a="saveldr" data-id="' + id + '">Guardar líder</button></div>';
+  }).join('');
+  return h + '<p class="sub" style="margin:10px 0 0">Cada líder también puede corregir su nombre y WhatsApp desde su app.</p>';
+}
+
+function estacaHtml(){
+  var W = estacaW();
   if (!W.length) return '<div class="card"><div class="sub">Aún no hay datos para mostrar.</div></div>';
   var hoy = hoyD(), dia = Math.floor((hoy - new Date(hoy.getFullYear(), 0, 0)) / 864e5);
   var metaT = W.reduce(function(a, w){ return a + w.meta; }, 0), ritmoDe = function(w){ return Math.round(w.meta * dia / 365); };
   var tot = W.reduce(function(a, w){ return a + w.bap; }, 0), ritmoT = W.reduce(function(a, w){ return a + ritmoDe(w); }, 0), h = '';
-  h += '<div class="card"><div class="row"><div class="grow"><div class="sub">Bautizados en la estaca este año</div><div style="font-family:var(--font-display);font-size:30px;font-weight:600;color:var(--navy)">' + tot + ' <span style="font-size:14px;color:var(--muted);font-weight:400">de ' + metaT + '</span></div></div><span class="live"><i></i>En vivo</span></div><div class="sub" style="margin-top:6px">Con el ritmo de la meta, hoy deberían ser ' + ritmoT + '. Faltan ' + Math.max(0, metaT - tot) + ' para llegar a ' + metaT + '.</div></div>';
-  h += '<div class="h2">Semáforo por barrio</div><div class="card" style="padding:4px 14px">' + W.map(function(w){ var e = estadoBarrio(w, ritmoDe(w)); return '<div class="sem"><span class="chip ' + e.k + '" style="min-width:56px;justify-content:center">' + e.t + '</span><div class="grow"><b style="font-weight:500">Barrio ' + esc(w.n) + '</b><div class="sub">' + esc(e.why.join(' · ')) + '</div></div><span class="sub" style="text-align:right;flex:none">' + (w.hace == null ? 'Sin datos' : w.hace === 0 ? 'Actualizó hoy' : 'Hace ' + w.hace + ' d') + '</span></div>'; }).join('') + '</div><p class="sub" style="margin:6px 0 0">Verde: todo en orden. Ámbar: conviene acompañar. Rojo: necesita ayuda. A la derecha, la última vez que el barrio actualizó datos.</p>';
+  var falt = Math.max(0, metaT - tot), noDef = W.filter(function(w){ return !w.metaDef; }).map(function(w){ return w.n; });
+  h += '<div class="card"><div class="row"><div class="grow"><div class="sub">Bautizados en la estaca en ' + hoy.getFullYear() + '</div><div style="font-family:var(--font-display);font-size:30px;font-weight:600;color:var(--navy)">' + tot + ' <span style="font-size:14px;color:var(--muted);font-weight:400">de ' + metaT + '</span></div></div><span class="live"><i></i>En vivo</span></div><div class="sub" style="margin-top:6px">' + faltaTxt(falt, diasQueQuedan()) + '</div>' + (noDef.length ? '<div class="sub" style="margin-top:6px;color:#8A5A0B">Meta ' + hoy.getFullYear() + ' aún sin definir en ' + esc(noDef.join(', ')) + ': se usa la del año anterior.</div>' : '') + '<button class="btn ghost sm" style="margin-top:10px" data-a="resumen">Resumen semanal para compartir</button></div>';
+  h += '<div class="h2">Semáforo por barrio</div><div class="card" style="padding:4px 14px">' + W.map(function(w){ var e = estadoBarrio(w, ritmoDe(w)); return '<div class="sem"><span class="chip ' + e.k + '" style="min-width:56px;justify-content:center">' + e.t + '</span><div class="grow"><b style="font-weight:500">Barrio ' + esc(w.n) + '</b><div class="sub">' + esc(e.why.join(' · ')) + '</div></div><span class="sub" style="text-align:right;flex:none">' + (w.hace == null ? 'Sin datos' : w.hace === 0 ? 'Actualizó hoy' : 'Hace ' + w.hace + ' d') + '<br>' + btnAnimo(w) + '</span></div>'; }).join('') + '</div><p class="sub" style="margin:6px 0 0">Verde: todo en orden. Ámbar: conviene acompañar. Rojo: necesita ayuda. A la derecha, la última vez que el barrio actualizó datos.</p>';
   var al = [];
   W.forEach(function(w){
-    if (w.faltas) al.push({ k:w.faltas >= 3 ? 'bad' : 'warn', n:w.n, t:mk(w.faltas) + ' conversos con 2 o más faltas seguidas', s:vv(w.faltas) });
-    if (w.sinc) al.push({ k:w.sinc >= 3 ? 'bad' : 'warn', n:w.n, t:mk(w.sinc) + ' referencias sin contactar en más de 24 h', s:vv(w.sinc) });
+    var t = tendencia(w.a4);
+    if (w.asist != null && w.asist < UMB.muyBaja) al.push({ k:'bad', w:w, tipo:'muy_baja', t:'Asistencia de conversos: ' + w.asist + '% en las últimas 4 semanas', s:100 - w.asist });
+    else if (t && t.d <= -UMB.baja) al.push({ k:'warn', w:w, tipo:'baja', t:'La asistencia de conversos bajó de ' + t.a + '% a ' + t.b + '%', s:-t.d });
+    if (w.hace != null && w.hace >= UMB.sinAct) al.push({ k:w.hace > 14 ? 'bad' : 'warn', w:w, tipo:'sin_actualizar', t:'Sin actualizar hace ' + w.hace + ' días', s:w.hace });
+    if (w.sinc) al.push({ k:w.sinc >= 3 ? 'bad' : 'warn', w:w, tipo:'referencias', t:mk(w.sinc) + ' referencias sin contactar en más de 24 h', s:vv(w.sinc) });
+    if (w.faltas) al.push({ k:w.faltas >= 3 ? 'bad' : 'warn', w:w, tipo:null, t:mk(w.faltas) + ' conversos con 2 o más faltas seguidas', s:vv(w.faltas) });
   });
   al.sort(function(a, b){ return (a.k === 'bad' ? 0 : 1) - (b.k === 'bad' ? 0 : 1) || b.s - a.s; });
-  h += '<div class="h2">Dónde ayudar hoy</div><div class="card" style="padding:4px 14px">' + (al.slice(0, 6).map(function(a){ return '<div class="sem"><span class="chip ' + a.k + '" style="flex:none">' + (a.k === 'bad' ? 'Atender' : 'Revisar') + '</span><div class="grow"><b style="font-weight:500">Barrio ' + esc(a.n) + '</b><div class="sub">' + esc(a.t) + '</div></div></div>'; }).join('') || '<div class="sub" style="padding:10px 0">Sin alertas por ahora.</div>') + '</div><p class="sub" style="margin:6px 0 0">Si son menos de 3 personas, solo se dice "menos de 3" para no identificar a nadie.</p>';
+  h += '<div class="h2">Dónde ayudar hoy</div><div class="card" style="padding:4px 14px">' + (al.slice(0, 8).map(function(a){
+    var ya = a.tipo ? haceAviso(a.w, a.tipo === 'muy_baja' || a.tipo === 'baja' ? ['muy_baja', 'baja'] : [a.tipo]) : null, rec = ya && ya.d < 7;
+    return '<div class="sem"><span class="chip ' + a.k + '" style="flex:none">' + (a.k === 'bad' ? 'Atender' : 'Revisar') + '</span><div class="grow"><b style="font-weight:500">Barrio ' + esc(a.w.n) + '</b><div class="sub">' + esc(a.t) + '</div>' +
+      (rec ? '<div class="sub" style="color:#2F6F57">Escribió ' + esc(ya.por) + ' ' + haceTxt(ya.d) + '</div>' : '') + '</div>' +
+      (a.tipo ? '<button class="btn ghost sm' + (rec ? ' dim' : '') + '" style="flex:none" data-a="aviso" data-id="' + a.w.id + '" data-v="' + a.tipo + '">' + (rec ? 'Escribir de nuevo' : 'Ofrecer ayuda') + '</button>' : '') + '</div>';
+  }).join('') || '<div class="sub" style="padding:10px 0">Sin alertas por ahora.</div>') + '</div><p class="sub" style="margin:6px 0 0">Si son menos de 3 personas, solo se dice "menos de 3" para no identificar a nadie. Los mensajes se abren en WhatsApp y los envías tú.</p>';
+  var gr = W.filter(function(w){ var t = tendencia(w.a4); return t && t.d >= UMB.sube; });
+  if (gr.length) h += '<div class="h2">Para agradecer</div><div class="card" style="padding:4px 14px">' + gr.map(function(w){
+    var t = tendencia(w.a4), ya = haceAviso(w, ['felicitar']), rec = ya && ya.d < 7;
+    return '<div class="sem"><span class="chip ok" style="flex:none">Sube</span><div class="grow"><b style="font-weight:500">Barrio ' + esc(w.n) + '</b><div class="sub">La asistencia de conversos subió de ' + t.a + '% a ' + t.b + '%</div>' + (rec ? '<div class="sub" style="color:#2F6F57">Escribió ' + esc(ya.por) + ' ' + haceTxt(ya.d) + '</div>' : '') + '</div><button class="btn ghost sm' + (rec ? ' dim' : '') + '" style="flex:none" data-a="aviso" data-id="' + w.id + '" data-v="felicitar">Felicitar</button></div>';
+  }).join('') + '</div>';
+  h += asistenciaBloque(W);
+  var h0 = h; h = '';
   h += '<div class="h2">¿Van al día con la meta?</div><div class="card"><div class="sub" style="margin-bottom:12px">Cada barrio tiene una meta de bautismos este año. La raya azul es cuántos deberían llevar hoy si avanzaran parejo todo el año. Toca una barra para ver el detalle.</div>' + W.map(function(w){
     var rit = ritmoDe(w), gap = rit - w.bap, open = S.rit === w.n;
-    return '<div style="margin-bottom:14px"><div class="row"><b style="font-weight:500" class="grow">Barrio ' + esc(w.n) + '</b><span class="sub">Lleva ' + w.bap + ' · debería llevar ' + rit + '</span></div><button class="pace" data-a="rit" data-v="' + esc(w.n) + '" aria-label="Barrio ' + esc(w.n) + ': lleva ' + w.bap + ', debería llevar ' + rit + '" title="Debería llevar ' + rit + ' hoy"><i style="width:' + Math.min(100, w.bap / w.meta * 100).toFixed(1) + '%"></i><u style="left:calc(' + (rit / w.meta * 100).toFixed(1) + '% - 2px)"></u></button>' +
+    return '<div style="margin-bottom:14px"><div class="row"><b style="font-weight:500" class="grow">Barrio ' + esc(w.n) + '</b><span class="sub">Lleva ' + w.bap + ' de ' + w.meta + ' · faltan ' + Math.max(0, w.meta - w.bap) + '</span></div><button class="pace" data-a="rit" data-v="' + esc(w.n) + '" aria-label="Barrio ' + esc(w.n) + ': lleva ' + w.bap + ', debería llevar ' + rit + '" title="Debería llevar ' + rit + ' hoy"><i style="width:' + Math.min(100, w.bap / w.meta * 100).toFixed(1) + '%"></i><u style="left:calc(' + (rit / w.meta * 100).toFixed(1) + '% - 2px)"></u></button>' +
       (open ? '<div style="margin-top:8px;padding:10px 12px;border-radius:12px;background:#EEF4FA"><div class="sub" style="color:var(--ink)">Hoy deberían llevar <b>' + rit + '</b> bautismos (unos ' + (w.meta / 12).toFixed(1).replace('.', ',') + ' por mes). ' + (gap > 0 ? 'Llevan ' + w.bap + ', les faltan ' + gap + ' para ir al día.' : 'Llevan ' + w.bap + ', van al día.') + '</div></div>' : '') + '</div>';
   }).join('') + '</div>';
+  h = h0 + fold('meta', '¿Van al día con la meta?', 'Lo que lleva y lo que falta, por barrio', h.replace(/^<div class="h2">[^<]*<\/div>/, ''));
   var wt = [0,1,2,3].map(function(i){ return W.reduce(function(a, w){ return a + (w.wk[i] || 0); }, 0); });
+  var h0 = h; h = '';
   h += '<div class="h2">Pronóstico de bautismos</div><div class="card"><div class="sub">Fechas bautismales que ya pusieron los barrios, próximas 4 semanas.</div><div class="fc">' + wt.map(function(n, i){ return '<div><b>' + n + '</b><span>' + rango(i) + '</span></div>'; }).join('') + '</div><table class="tl"><tr><th>Barrio</th>' + [0,1,2,3].map(function(i){ return '<th>' + rango(i) + '</th>'; }).join('') + '</tr>' + W.map(function(w){ return '<tr><td>' + esc(w.n) + '</td>' + [0,1,2,3].map(function(i){ var n = w.wk[i] || 0; return '<td>' + (n ? '<b>' + n + '</b>' : '<span class="sub">·</span>') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table><div class="sub" style="margin-top:8px">Total próximas 4 semanas: <b style="color:var(--navy)">' + wt.reduce(function(a, b){ return a + b; }, 0) + '</b>. Las personas a quienes se dejó de enseñar no se cuentan.</div></div>';
+  h = h0 + fold('pron', 'Pronóstico de bautismos', 'Fechas bautismales de las próximas 4 semanas', h.replace(/^<div class="h2">[^<]*<\/div>/, ''));
   var sum = function(k){ return W.reduce(function(a, w){ return a + w[k]; }, 0); };
   var d90 = W.reduce(function(a, w){ return a + vv(w.dej90); }, 0), aprox90 = W.some(function(w){ return w.dej90 === -1; });
   var ini0 = Math.round(sum('ens') + sum('fecha') + sum('bz') + d90), cf = sum('fecha') + sum('bz'), bz = sum('bz'), pc2 = function(a, b){ return b ? Math.round(a / b * 100) : 0; };
@@ -565,20 +751,28 @@ function estacaHtml(){
     ['Con fecha', cf, '#D9972B', pc2(cf, ini0) + '% de la etapa anterior · ' + pc2(cf, ini0) + '% de la inicial'],
     ['Bautizados', bz, '#4E9A7F', pc2(bz, cf) + '% de la etapa anterior · ' + pc2(bz, ini0) + '% de la inicial'],
     ['Se dejó de enseñar', Math.round(d90), '#5B6F82', 'Salen del embudo · ' + ap + pc2(d90, ini0) + '% de la inicial']];
+  var h0 = h; h = '';
   h += '<div class="h2">Embudo de la estaca</div><div class="card"><div class="sub">Personas enseñadas en los últimos 3 meses</div>' + fn.map(function(f){ return '<div style="margin-top:12px"><div class="fn" style="margin:0"><span style="width:118px;color:var(--ink);font-weight:500">' + f[0] + '</span><i style="width:' + Math.max(5, ini0 ? f[1] / ini0 * 52 : 5).toFixed(1) + '%;background:' + f[2] + '"></i><b style="font-weight:600;color:var(--navy)">' + ap + f[1] + '</b></div><div class="sub" style="margin-top:2px">' + f[3] + '</div></div>'; }).join('') +
     '<table class="tl"><tr><th>Barrio</th><th>Enseñándose</th><th>Con fecha</th><th>Bautizados</th><th>% final</th></tr>' + W.map(function(w){ var st = Math.round(w.ens + w.fecha + w.bz + vv(w.dej90)), ap2 = w.dej90 === -1 ? '≈' : ''; return '<tr><td>' + esc(w.n) + '</td><td><b>' + ap2 + st + '</b></td><td><b>' + (w.fecha + w.bz) + '</b></td><td><b>' + w.bz + '</b></td><td><b>' + ap2 + pc2(w.bz, st) + '%</b></td></tr>'; }).join('') + '</table><div class="sub" style="margin-top:8px">% final: de las personas que empezaron a enseñarse, cuántas se bautizaron.</div></div>';
+  h = h0 + fold('embudo', 'Embudo de la estaca', 'Personas enseñadas en los últimos 3 meses', h.replace(/^<div class="h2">[^<]*<\/div>/, ''));
   var dj = W.reduce(function(a, w){ return a + vv(w.dej); }, 0), apx = W.some(function(w){ return w.dej === -1; }) ? '≈' : '';
   var tg = W.reduce(function(a, w){ return a + w.ens + w.fecha; }, 0) + dj, pc = tg ? Math.round(dj / tg * 100) : 0;
   var ser = [0,1,2,3,4,5].map(function(i){ return Math.round(W.reduce(function(a, w){ return a + vv(w.dej6[i]); }, 0)); });
   var lab6 = []; for (var q = 5; q >= 0; q--) lab6.push(MES[(hoy.getMonth() - q + 12) % 12]);
   var ret = W.reduce(function(a, w){ return a + vv(w.ret); }, 0), apr = W.some(function(w){ return w.ret === -1; }) ? '≈' : '';
   var mxs = Math.max.apply(null, ser.concat([1]));
+  var h0 = h; h = '';
   h += '<div class="h2">A quiénes se dejó de enseñar</div><div class="card"><div class="sub">Este mes, de cada 100 personas que se enseñaban</div><div style="font-family:var(--font-display);font-size:30px;font-weight:600;color:var(--navy)">' + apx + pc + '% <span style="font-size:14px;color:var(--muted);font-weight:400">(' + apx + Math.round(dj) + ' de ' + apx + Math.round(tg) + ')</span></div><div class="sub" style="margin-top:2px">Retomados este mes (bajas de meses anteriores): <b style="color:var(--navy)">' + apr + Math.round(ret) + '</b></div>' +
     '<div class="sub" style="margin-top:12px">Personas por mes</div><div class="fc" style="grid-template-columns:repeat(6,1fr);align-items:end">' + ser.map(function(v, i){ return '<div style="background:none;padding:0"><span style="display:block;font-size:10.5px;color:var(--navy);font-weight:500">' + v + '</span><i style="display:block;margin:2px auto;width:60%;height:' + Math.max(2, Math.round(v / mxs * 56)) + 'px;border-radius:5px 5px 0 0;background:' + (i === 5 ? '#D9972B' : '#1D5A8E') + '"></i><span>' + lab6[i] + '</span></div>'; }).join('') + '</div>' +
     '<table class="tl"><tr><th>Barrio</th><th>Dejaron este mes</th></tr>' + W.map(function(w){ return '<tr><td>' + esc(w.n) + '</td><td><b>' + mk(w.dej) + '</b></td></tr>'; }).join('') + '</table></div>';
+  h = h0 + fold('dejan', 'A quiénes se dejó de enseñar', 'Este mes y los últimos 6 meses', h.replace(/^<div class="h2">[^<]*<\/div>/, ''));
   var Mm = []; for (var m = 0; m <= hoy.getMonth(); m++) Mm.push(W.reduce(function(a, w){ return a + (w.mes[m] || 0); }, 0));
+  var h0 = h; h = '';
   h += '<div class="h2">Tendencia</div><div class="card"><b style="font-weight:500">Bautismos por mes</b><div class="sub">Mes en curso con color más claro.</div>' + chartBars(Mm) + '<div style="height:14px"></div><b style="font-weight:500">Acumulado contra el ritmo</b><div class="sub">Línea dorada: lo que llevan. Punteada: ritmo para llegar a ' + metaT + '.</div>' + chartCum(Mm, metaT) + '</div>';
+  h = h0 + fold('tend', 'Tendencia', 'Bautismos por mes y acumulado del año', h.replace(/^<div class="h2">[^<]*<\/div>/, ''));
+  var h0 = h; h = '';
   h += '<div class="h2">Retención</div><div class="card"><div class="sub">Asistencia de conversos en su primer año (las últimas 4 semanas) y cuántos siguen activos. Al cumplir 12 meses dejan de contarse aquí.</div><table class="tl"><tr><th>Barrio</th><th>4 semanas</th><th>Activos 6 m</th><th>Conversos hoy</th></tr>' + W.map(function(w){ return '<tr><td>' + esc(w.n) + '</td><td><div class="mb">' + [0,1,2,3].map(function(i){ var v = w.a4[i]; return '<i style="height:' + (v == null ? 2 : Math.round(v / 100 * 26)) + 'px"></i>'; }).join('') + '</div><span class="sub">' + (w.asist == null ? '—' : w.asist + '%') + '</span></td><td><b>' + (w.r6 == null ? '—' : w.r6 + '%') + '</b></td><td><b>' + (w.cv == null ? '—' : mk(w.cv)) + '</b></td></tr>'; }).join('') + '</table></div>';
+  h = h0 + fold('reten', 'Retención', 'Activos a 6 meses y conversos de este año', h.replace(/^<div class="h2">[^<]*<\/div>/, ''));
   h += '<div class="card" style="background:#FFF8E5;border-color:#F2DDA6"><div class="sub" style="color:#6B4A0A">Presidencia ve solo cifras. Los nombres, teléfonos y direcciones quedan en cada barrio. Se actualiza cada vez que un barrio guarda un cambio.</div></div>';
   return h;
 }
@@ -619,9 +813,27 @@ function openSheet(kind){
     html = '<h2>Más opciones</h2>' + (p && p.estado === 'mudado' ? '<button class="btn ghost" style="margin-top:12px" data-a="activar">Volver a marcar como activo</button>' : '<button class="btn ghost" style="margin-top:12px" data-a="mudado">Marcar como mudado</button>') + '<button class="btn danger" style="margin-top:8px" data-a="del">Eliminar registro (duplicado o error)</button><button class="btn ghost" style="margin-top:8px" data-a="close">Cerrar</button>';
   } else if (kind === 'del') {
     html = '<h2>¿Eliminar a ' + esc(p ? p.nombre : '') + '?</h2><div class="sub">Se oculta su registro. Úsalo solo para duplicados o errores. Tendrás unos segundos para deshacerlo.</div><button class="btn danger" style="margin-top:14px" data-a="confdel">Sí, eliminar</button><button class="btn ghost" style="margin-top:8px" data-a="close">Cancelar</button>';
+  } else if (kind === 'lider') {
+    var L = S.lider || {}, tr = S.tmpTrato != null ? S.tmpTrato : (L.trato || '');
+    html = '<h2>Datos del líder misional</h2><div class="sub">La Presidencia de Estaca verá tu nombre y tu WhatsApp para poder escribirte. Nadie más los ve.</div>' +
+      '<div class="seg" id="tratoseg"><button data-a="trato" data-v="Hno." class="' + (tr === 'Hno.' ? 'on' : '') + '">Hno.</button><button data-a="trato" data-v="Hna." class="' + (tr === 'Hna.' ? 'on' : '') + '">Hna.</button></div>' +
+      '<input class="input" id="ln" placeholder="Tu nombre" value="' + esc(L.nombre || '') + '" aria-label="Nombre" autocomplete="off"><input class="input" id="lt" inputmode="tel" placeholder="Tu WhatsApp (9 dígitos)" value="' + esc(L.telefono || '') + '" aria-label="WhatsApp">' +
+      '<div class="sub" id="lerr" style="color:var(--bad);margin-top:8px"></div><button class="btn gold" style="margin-top:10px" data-a="savelider">Guardar</button><button class="btn ghost" style="margin-top:8px" data-a="close">Más tarde</button>';
+  } else if (kind === 'aviso') {
+    var A = S.av || {}, wA = A.w || {}, ld = wA.ld || {}, hay = tieneEsc(A.tipo, wA);
+    html = '<h2>' + esc(AV_TITULO[A.tipo] || 'Mensaje') + '</h2><div class="sub">Barrio ' + esc(wA.n) + (ld.n ? ' · ' + esc((ld.t ? ld.t + ' ' : '') + ld.n) : ' · sin nombre del líder guardado') + '. Puedes cambiar el texto antes de enviarlo.</div>' +
+      '<textarea class="input" id="avtxt" rows="10" style="line-height:1.45" aria-label="Mensaje">' + esc(A.text) + '</textarea>' +
+      (hay ? '<button class="check" data-a="avesc" style="margin-top:8px"><span class="box ' + (A.esc ? 'on' : '') + '">' + (A.esc ? ic('check') : '') + '</span><span>Incluir una escritura</span></button>' : '') +
+      (ld.tel ? '<button class="btn gold" style="margin-top:12px" data-a="avgo">Abrir WhatsApp</button><button class="btn ghost" style="margin-top:8px" data-a="avcopy">Solo copiar el mensaje</button>'
+              : '<div class="sub" style="margin-top:10px;color:#8A5A0B">Aún no hay WhatsApp guardado para este barrio. Puedes copiar el mensaje y pegarlo, o agregarlo en Metas y líderes.</div><button class="btn gold" style="margin-top:10px" data-a="avcopy">Copiar mensaje</button>') +
+      '<button class="btn ghost" style="margin-top:8px" data-a="close">Cancelar</button>';
+  } else if (kind === 'resumen') {
+    html = '<h2>Resumen semanal</h2><div class="sub">Para compartir por WhatsApp con la Presidencia. Puedes editarlo antes de enviarlo.</div>' +
+      '<textarea class="input" id="restxt" rows="13" style="line-height:1.45" aria-label="Resumen">' + esc(resumenTexto()) + '</textarea>' +
+      '<button class="btn gold" style="margin-top:10px" data-a="reswa">Enviar por WhatsApp</button><button class="btn ghost" style="margin-top:8px" data-a="rescopy">Copiar</button><button class="btn ghost" style="margin-top:8px" data-a="close">Cerrar</button>';
   } else if (kind === 'menu') {
-    html = '<h2>Cuenta</h2><div class="sub">' + (S.role === 'estaca' ? 'Presidencia de Estaca · solo cifras' : esc(S.barrioNombre) + ' · Líder misional') + '</div>' +
-      (S.role === 'estaca' ? '<button class="btn ghost" style="margin-top:12px" data-a="refrescar">Actualizar ahora</button>' : '<button class="btn ghost" style="margin-top:12px" data-a="backup">Descargar respaldo</button>') +
+    html = '<h2>Cuenta</h2><div class="sub">' + (S.role === 'estaca' ? (S.nombre ? esc(S.nombre) + (S.cargo ? ' · ' + esc(S.cargo) : '') : 'Presidencia de Estaca') + ' · solo cifras' : esc(S.barrioNombre) + ' · Líder misional') + '</div>' +
+      (S.role === 'estaca' ? '<button class="btn ghost" style="margin-top:12px" data-a="resumen">Resumen semanal para compartir</button><button class="btn ghost" style="margin-top:8px" data-a="ajustes">Metas y líderes</button><button class="btn ghost" style="margin-top:8px" data-a="refrescar">Actualizar ahora</button>' : '<button class="btn ghost" style="margin-top:12px" data-a="lider">Mis datos de líder</button><button class="btn ghost" style="margin-top:8px" data-a="backup">Descargar respaldo</button>') +
       '<button class="btn ghost" style="margin-top:8px" data-a="cambiarpin">Cambiar PIN</button><button class="btn ghost" style="margin-top:8px" data-a="logout">Cerrar sesión</button><button class="btn ghost" style="margin-top:8px" data-a="close">Cerrar</button>';
   }
   bg.innerHTML = '<div class="sheet" role="dialog" aria-modal="true">' + html + '</div>';
@@ -840,6 +1052,60 @@ document.addEventListener('click', function(e){
       toast('Respaldo descargado. Guárdalo en un lugar seguro y no lo compartas.');
       break;
     case 'cambiarpin': closeSheet(); S.pin = ''; S.pinA = ''; S.pinErr = ''; S.pinFase = 'a'; S.screen = 'newpin'; render(); break;
+    case 'fold': S.open[v] = !S.open[v]; mantenerScroll(render); break;
+    case 'lider': S.tmpTrato = null; closeSheet(); openSheet('lider'); break;
+    case 'trato':
+      S.tmpTrato = v;
+      Array.prototype.forEach.call(document.querySelectorAll('#tratoseg button'), function(b){ b.classList.toggle('on', b.dataset.v === v); });
+      break;
+    case 'savelider':
+      var nmL = ($('ln').value || '').trim(), dgL = ($('lt').value || '').replace(/\D/g, ''), trL = S.tmpTrato != null ? S.tmpTrato : ((S.lider && S.lider.trato) || '');
+      if (nmL.length < 2) { $('lerr').textContent = 'Escribe tu nombre.'; break; }
+      if (!trL) { $('lerr').textContent = 'Elige Hno. o Hna.'; break; }
+      if (dgL && !(dgL.length === 9 || (dgL.length === 11 && dgL.slice(0, 2) === '51'))) { $('lerr').textContent = 'El WhatsApp debe tener 9 dígitos.'; break; }
+      run(async function(){
+        var rL = await sb.rpc('guardar_lider', { p_barrio:S.barrio, p_nombre:nmL, p_trato:trL, p_tel:dgL });
+        if (rL.error) { var le = $('lerr'); if (le) le.textContent = 'No se pudo guardar: ' + rL.error.message; return; }
+        S.lider = { barrio_id:S.barrio, nombre:nmL, trato:trL, telefono:dgL || null, confirmado_en:new Date().toISOString() }; S.liderOk = true;
+        closeSheet(); render(); toast('Datos guardados. ¡Gracias!');
+      });
+      break;
+    case 'aviso':
+      var wAv = estacaW().filter(function(x){ return x.id === id; })[0]; if (!wAv) break;
+      S.av = { w:wAv, tipo:v, esc:true, text:mensajeAviso(v, wAv, true) }; openSheet('aviso');
+      break;
+    case 'avesc':
+      S.av.esc = !S.av.esc; S.av.text = mensajeAviso(S.av.tipo, S.av.w, S.av.esc); openSheet('aviso');
+      break;
+    case 'avgo':
+    case 'avcopy':
+      var txA = $('avtxt') ? $('avtxt').value : S.av.text, telA = S.av.w.ld && S.av.w.ld.tel;
+      if (a === 'avgo' && telA) window.open(waUrl(telA, txA), '_blank', 'noopener'); else copiar(txA, 'Mensaje copiado');
+      registrarAviso(S.av.w, S.av.tipo); closeSheet();
+      break;
+    case 'resumen': closeSheet(); openSheet('resumen'); break;
+    case 'rescopy': copiar($('restxt').value, 'Resumen copiado'); break;
+    case 'reswa': window.open('https://wa.me/?text=' + encodeURIComponent($('restxt').value), '_blank', 'noopener'); break;
+    case 'ajustes': closeSheet(); S.ajAnio = hoyD().getFullYear(); S.cfg = null; S.screen = 'ajustes'; render(); cargarCfg(); break;
+    case 'ajanio': S.ajAnio = +v; S.cfg = null; render(); cargarCfg(); break;
+    case 'savemeta':
+      var mvA = parseInt(($('me_' + id).value || '').replace(/\D/g, ''), 10);
+      if (!mvA || mvA < 1 || mvA > 500) { toast('La meta debe estar entre 1 y 500.'); break; }
+      run(async function(){
+        var rM = await sb.rpc('guardar_meta', { p_barrio:id, p_anio:S.ajAnio, p_meta:mvA });
+        if (rM.error) { toast('No se pudo guardar la meta: ' + rM.error.message); return; }
+        await cargarCfg(); try { await cargarResumen(); } catch(e){} toast('Meta guardada');
+      });
+      break;
+    case 'saveldr':
+      var dgA = ($('cw_' + id).value || '').replace(/\D/g, '');
+      if (dgA && !(dgA.length === 9 || (dgA.length === 11 && dgA.slice(0, 2) === '51'))) { toast('El WhatsApp debe tener 9 dígitos.'); break; }
+      run(async function(){
+        var rD = await sb.rpc('guardar_lider', { p_barrio:id, p_nombre:$('cn_' + id).value, p_trato:$('ct_' + id).value, p_tel:dgA });
+        if (rD.error) { toast('No se pudo guardar: ' + rD.error.message); return; }
+        await cargarCfg(); try { await cargarResumen(); } catch(e){} toast('Líder guardado');
+      });
+      break;
     case 'close': closeSheet(); break;
   }
 });

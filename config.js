@@ -11,6 +11,9 @@ window.APP_CONFIG = {
     { id: 'palao',     nombre: 'Barrio Palao',         email: 'palao@estacapalao.com' },
     { id: 'belen',     nombre: 'Barrio Belén',         email: 'belen@estacapalao.com' },
     { id: 'pedregal',  nombre: 'Barrio Pedregal',      email: 'pedregal@estacapalao.com' },
-    { id: 'estaca',    nombre: 'Presidencia de Estaca', email: 'presidencia@estacapalao.com' }
+    { id: 'estaca-percy',    nombre: 'Presidente Percy Oyolo',        email: 'percy@estacapalao.com' },
+    { id: 'estaca-joseluis', nombre: 'José Luis Cama (1.er consejero)', email: 'joseluis@estacapalao.com' },
+    { id: 'estaca-alfredo',  nombre: 'Alfredo Mardini (2.º consejero)', email: 'alfredo@estacapalao.com' },
+    { id: 'estaca',    nombre: 'Administración · Gerson Ortiz', email: 'presidencia@estacapalao.com' }
   ]
 };
