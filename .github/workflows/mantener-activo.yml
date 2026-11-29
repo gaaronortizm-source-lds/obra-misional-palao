@@ -1,14 +1,33 @@
+# Todos los días toca la base de datos para que Supabase (plan gratis) no la pause por inactividad.
+# El primer día de cada mes deja una constancia en el repositorio, para que GitHub nunca lo
+# considere inactivo y desactive este aviso. Si la base no responde, esta tarea sale en ROJO
+# en la pestaña Actions y GitHub te avisa por correo. No usa ningún secreto.
 name: Mantener activo Supabase
 on:
   schedule:
-    - cron: '17 13 * * 1'
+    - cron: '17 13 * * *'      # todos los días, 8:17 a. m. hora de Lima
   workflow_dispatch: {}
+permissions:
+  contents: write
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Tocar la base de datos
         run: |
-          curl -fsS -X POST "https://djwewviqcwuxzsmccoai.supabase.co/rest/v1/rpc/ping" \
+          r=$(curl -fsS --retry 3 --retry-delay 20 -X POST "https://djwewviqcwuxzsmccoai.supabase.co/rest/v1/rpc/ping" \
             -H "apikey: sb_publishable_e44Q1kBTToFqRhr81Z7zYw_KefsMHcJ" \
-            -H "Content-Type: application/json" -d '{}'
+            -H "Content-Type: application/json" -d '{}')
+          echo "Respuesta: $r"
+          case "$r" in *ok*) ;; *) echo "Respuesta inesperada"; exit 1;; esac
+      - name: Dejar constancia una vez al mes
+        run: |
+          if [ "$(date -u +%d)" = "01" ]; then
+            date -u +"Ultimo aviso mensual: %Y-%m-%d" > .github/ultimo-aviso.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/ultimo-aviso.txt
+            git commit -m "Constancia mensual de actividad" || exit 0
+            git push
+          fi
